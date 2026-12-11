@@ -282,13 +282,16 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Variables
     let carrito = [];
-    const toastAnadido = new bootstrap.Toast(document.getElementById('toast-anadido'));
+    let ultimoAgregado = null;
+    const toastAnadido = new bootstrap.Toast(document.getElementById('toast-anadido'), { delay: 2000 });
 
     // Generar catálogo
     function generarCatalogo() {
         const accordion = document.getElementById('catalogoAccordion');
         
         categorias.forEach((categoria, index) => {
+            const primera = index === 0;
+
             const accordionItem = document.createElement('div');
             accordionItem.className = 'accordion-item';
             
@@ -297,21 +300,20 @@ document.addEventListener('DOMContentLoaded', function() {
             accordionHeader.id = `heading${index}`;
             
             const accordionButton = document.createElement('button');
-            accordionButton.className = 'accordion-button collapsed';
+            accordionButton.className = primera ? 'accordion-button' : 'accordion-button collapsed';
             accordionButton.type = 'button';
             accordionButton.setAttribute('data-bs-toggle', 'collapse');
             accordionButton.setAttribute('data-bs-target', `#collapse${index}`);
-            accordionButton.setAttribute('aria-expanded', 'false');
+            accordionButton.setAttribute('aria-expanded', primera ? 'true' : 'false');
             accordionButton.setAttribute('aria-controls', `collapse${index}`);
             accordionButton.textContent = categoria.nombre;
             
             accordionHeader.appendChild(accordionButton);
             
             const accordionCollapse = document.createElement('div');
-            accordionCollapse.className = 'accordion-collapse collapse';
+            accordionCollapse.className = primera ? 'accordion-collapse collapse show' : 'accordion-collapse collapse';
             accordionCollapse.id = `collapse${index}`;
             accordionCollapse.setAttribute('aria-labelledby', `heading${index}`);
-            accordionCollapse.setAttribute('data-bs-parent', '#catalogoAccordion');
             
             const accordionBody = document.createElement('div');
             accordionBody.className = 'accordion-body';
@@ -319,17 +321,20 @@ document.addEventListener('DOMContentLoaded', function() {
             const row = document.createElement('div');
             row.className = 'row row-cols-1 row-cols-md-2 row-cols-lg-3 row-cols-xl-4 g-4';
             
-            categoria.productos.forEach(producto => {
+            categoria.productos.forEach((producto, pIndex) => {
                 const col = document.createElement('div');
                 col.className = 'col';
                 
                 const card = document.createElement('div');
-                card.className = 'card h-100 producto-card';
+                card.className = 'card h-100 producto-card reveal';
+                card.style.transitionDelay = `${Math.min(pIndex, 11) * 22}ms`;
                 
                 const img = document.createElement('img');
                 img.src = producto.imagen;
                 img.className = 'card-img-top logos';
                 img.alt = producto.nombre;
+                img.loading = 'lazy';
+                img.decoding = 'async';
                 
                 const cardBody = document.createElement('div');
                 cardBody.className = 'card-body';
@@ -339,7 +344,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 title.textContent = producto.nombre;
                 
                 const precio = document.createElement('p');
-                precio.className = '.precio card-text text-success fw-bold';
+                precio.className = 'precio card-text text-success fw-bold';
                 precio.textContent = `$${producto.precio}`;
                 
                 const cantidadDiv = document.createElement('div');
@@ -363,7 +368,17 @@ document.addEventListener('DOMContentLoaded', function() {
                 const btnAgregar = document.createElement('button');
                 btnAgregar.className = 'btn btn-primary w-100';
                 btnAgregar.textContent = 'Agregar al carrito';
-                btnAgregar.onclick = () => agregarAlCarrito(producto.id);
+                btnAgregar.onclick = () => {
+                    agregarAlCarrito(producto.id);
+                    const textoOriginal = btnAgregar.textContent;
+                    btnAgregar.textContent = '\u2713 Agregado';
+                    btnAgregar.classList.add('btn-added');
+                    clearTimeout(btnAgregar._temporizador);
+                    btnAgregar._temporizador = setTimeout(() => {
+                        btnAgregar.textContent = textoOriginal;
+                        btnAgregar.classList.remove('btn-added');
+                    }, 1000);
+                };
                 
                 cardBody.appendChild(title);
                 cardBody.appendChild(precio);
@@ -405,6 +420,8 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         }
         
+        ultimoAgregado = idProducto;
+        
         // Mostrar mensaje
         toastAnadido.show();
         
@@ -419,6 +436,14 @@ document.addEventListener('DOMContentLoaded', function() {
         
         tbody.innerHTML = '';
         
+        if (carrito.length === 0) {
+            const filaVacia = document.createElement('tr');
+            filaVacia.innerHTML = '<td colspan="5" class="carrito-empty">Tu carrito está vacío</td>';
+            tbody.appendChild(filaVacia);
+            totalElement.textContent = '$0';
+            return;
+        }
+        
         let total = 0;
         
         carrito.forEach(item => {
@@ -426,6 +451,7 @@ document.addEventListener('DOMContentLoaded', function() {
             total += subtotal;
             
             const tr = document.createElement('tr');
+            tr.className = item.id === ultimoAgregado ? 'row-new' : '';
             
             const tdProducto = document.createElement('td');
             tdProducto.innerHTML = `${item.nombre}`;
@@ -456,6 +482,7 @@ document.addEventListener('DOMContentLoaded', function() {
         });
         
         totalElement.textContent = `$${total}`;
+        ultimoAgregado = null;
     }
 
     // Eliminar producto del carrito
@@ -488,6 +515,89 @@ document.addEventListener('DOMContentLoaded', function() {
     // Event listeners
     document.getElementById('enviar-whatsapp').addEventListener('click', enviarPedidoWhatsApp);
 
+    // Estado inicial del carrito
+    actualizarCarrito();
+
     // Inicializar catálogo al cargar la página
     generarCatalogo();
+
+    // Buscador por nombre (filtra en todas las categorías, sin distinguir acentos ni mayúsculas)
+    const buscador = document.getElementById('buscador');
+    const sinResultados = document.getElementById('sin-resultados');
+    const consultaTexto = document.getElementById('consulta-texto');
+    const normalizar = (texto) => texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+    function filtrarCatalogo() {
+        const consulta = normalizar(buscador.value.trim());
+        const items = document.querySelectorAll('#catalogoAccordion .accordion-item');
+        let encontrados = 0;
+
+        items.forEach(item => {
+            const columnas = item.querySelectorAll('.col');
+            let coincidencias = 0;
+
+            columnas.forEach(col => {
+                const titulo = col.querySelector('.card-title');
+                const coincide = !consulta || normalizar(titulo.textContent).includes(consulta);
+                col.style.display = coincide ? '' : 'none';
+                if (coincide) coincidencias++;
+            });
+
+            if (consulta) {
+                item.style.display = coincidencias > 0 ? '' : 'none';
+                if (coincidencias > 0) {
+                    item.querySelector('.accordion-collapse').classList.add('show');
+                    const btn = item.querySelector('.accordion-button');
+                    btn.classList.remove('collapsed');
+                    btn.setAttribute('aria-expanded', 'true');
+                    encontrados += coincidencias;
+                }
+            } else {
+                item.style.display = '';
+            }
+        });
+
+        if (consulta) {
+            sinResultados.hidden = encontrados > 0;
+            consultaTexto.textContent = buscador.value.trim();
+        } else {
+            sinResultados.hidden = true;
+        }
+    }
+
+    buscador.addEventListener('input', filtrarCatalogo);
+
+    // Aparición suave de las tarjetas al hacer scroll
+    const tarjetas = document.querySelectorAll('.producto-card.reveal');
+    if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver((entradas) => {
+            entradas.forEach(entrada => {
+                if (entrada.isIntersecting) {
+                    const tarjeta = entrada.target;
+                    tarjeta.classList.add('is-visible');
+                    observer.unobserve(tarjeta);
+                    setTimeout(() => { tarjeta.style.transitionDelay = ''; }, 500);
+                }
+            });
+        }, { threshold: 0.1 });
+        tarjetas.forEach(tarjeta => observer.observe(tarjeta));
+    } else {
+        tarjetas.forEach(tarjeta => tarjeta.classList.add('is-visible'));
+    }
+
+    // Encabezado compacto y botón de volver arriba al hacer scroll
+    const header = document.querySelector('.title-container');
+    const backToTop = document.getElementById('back-to-top');
+    const actualizarScroll = () => {
+        const y = window.scrollY;
+        header.classList.toggle('scrolled', y > 60);
+        backToTop.classList.toggle('show', y > 400);
+    };
+    window.addEventListener('scroll', actualizarScroll, { passive: true });
+    actualizarScroll();
+
+    backToTop.addEventListener('click', () => {
+        const reducido = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        window.scrollTo({ top: 0, behavior: reducido ? 'auto' : 'smooth' });
+    });
 });
